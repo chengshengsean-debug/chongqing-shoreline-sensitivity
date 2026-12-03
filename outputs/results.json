@@ -22,7 +22,7 @@
     5709.4,
     5877.2
   ],
-  "scenario_A_paper": {
+  "scenario_A_baseline": {
     "breaks": [
       1.5714,
       2.4572,
@@ -234,12 +234,5 @@
       "mean_score": 1.801,
       "share_score_ge4": 0.0154
     }
-  },
-  "paper_reported_total_pct": {
-    "Not sensitive": 22.23,
-    "Low": 17.7,
-    "Moderate": 17.61,
-    "High": 20.28,
-    "Extreme": 22.17
   }
 }

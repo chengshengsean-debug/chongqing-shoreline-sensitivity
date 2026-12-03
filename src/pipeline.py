@@ -1,7 +1,7 @@
 """Ecological sensitivity of the Yangtze / Jialing shoreline corridor in Chongqing's main urban area.
 
-A Python re-implementation of an ArcGIS coursework study (AHP-weighted overlay of 7 factors),
-extended with (1) a weight-sensitivity Monte Carlo and (2) a direction-corrected scenario.
+AHP-weighted overlay of 7 factors in Python (GeoPandas / Rasterio), with
+(1) a weight-sensitivity Monte Carlo and (2) a direction-corrected scenario.
 
 Run:  python -m src.pipeline            (writes outputs/ and figures/)
 """
@@ -29,10 +29,10 @@ ROOT = Path(__file__).resolve().parents[1]
 RAW = ROOT / "data" / "raw"
 OUT = ROOT / "outputs"
 FIG = ROOT / "figures"
-CRS = "EPSG:4544"  # CGCS2000 / 3-degree Gauss-Kruger CM 105E (the paper used CGCS2000 GK)
+CRS = "EPSG:4544"  # CGCS2000 / 3-degree Gauss-Kruger CM 105E
 RES = 30.0
 
-# Weights from Table 1 of the original paper (AHP). They equal integer ratios 1:2:3:3:15:7:4 over 35.
+# AHP weights of the study. They equal integer ratios 1:2:3:3:15:7:4 over 35.
 WEIGHTS = {
     "slope": 0.0286, "elevation": 0.0571, "landuse": 0.0857, "water_dist": 0.0857,
     "ndvi": 0.4286, "erosivity": 0.2000, "geohazard": 0.1143,
@@ -111,9 +111,9 @@ def factor_water_distance(water: np.ndarray):
     return dist, score
 
 
-def factor_ndvi(ndvi, direction="paper"):
+def factor_ndvi(ndvi, direction="baseline"):
     # Paper: low NDVI = extreme sensitivity. "corrected": dense vegetation = more sensitive.
-    scores = [5, 4, 3, 2, 1] if direction == "paper" else [1, 2, 3, 4, 5]
+    scores = [5, 4, 3, 2, 1] if direction == "baseline" else [1, 2, 3, 4, 5]
     return ndvi, classify(ndvi, [0.06, 0.3, 0.45, 0.6], scores)
 
 
@@ -122,9 +122,9 @@ def rainfall_erosivity(p_mm: np.ndarray) -> np.ndarray:
     return np.where(p_mm <= 850, 0.0483 * p_mm ** 1.61, 587.8 - 1.219 * p_mm + 0.004105 * p_mm ** 2)
 
 
-def factor_erosivity(r, mask, direction="paper"):
+def factor_erosivity(r, mask, direction="baseline"):
     breaks = jenkspy.jenks_breaks(np.unique(np.round(r[mask & ~np.isnan(r)], 1)), n_classes=5)
-    scores = [5, 4, 3, 2, 1] if direction == "paper" else [1, 2, 3, 4, 5]
+    scores = [5, 4, 3, 2, 1] if direction == "baseline" else [1, 2, 3, 4, 5]
     return r, classify(r, breaks[1:-1], scores), breaks
 
 
@@ -209,7 +209,7 @@ def plot_factors(scores, grid, path):
     cmap = ListedColormap(CLASS_COLORS)
     fig, axes = plt.subplots(2, 4, figsize=(16, 7.5))
     titles = {"slope": "Slope", "elevation": "Elevation", "landuse": "Land use", "water_dist": "Distance to water",
-              "ndvi": "NDVI (paper direction)", "erosivity": "Rainfall erosivity", "geohazard": "Geohazard proximity"}
+              "ndvi": "NDVI (baseline direction)", "erosivity": "Rainfall erosivity", "geohazard": "Geohazard proximity"}
     for ax, (k, t) in zip(axes.flat, titles.items()):
         _show(ax, scores[k], grid, f"{t}  (w = {WEIGHTS[k]:.3f})", cmap, 1, 5)
     axes.flat[-1].set_axis_off()
@@ -276,9 +276,9 @@ def run(n_draws=300) -> dict:
     raw["elevation"], scores["elevation"] = factor_elevation(dem)
     raw["landuse"], scores["landuse"] = factor_landuse(lu)
     raw["water_dist"], scores["water_dist"] = factor_water_distance(water)
-    raw["ndvi"], scores["ndvi"] = factor_ndvi(ndvi, "paper")
+    raw["ndvi"], scores["ndvi"] = factor_ndvi(ndvi, "baseline")
     r = rainfall_erosivity(precip)
-    raw["erosivity"], scores["erosivity"], ero_breaks = factor_erosivity(r, grid.mask, "paper")
+    raw["erosivity"], scores["erosivity"], ero_breaks = factor_erosivity(r, grid.mask, "baseline")
     raw["geohazard"], scores["geohazard"] = factor_geohazard(grid, hazard)
 
     valid = grid.mask & np.all([~np.isnan(scores[k]) for k in scores], axis=0)
@@ -286,7 +286,7 @@ def run(n_draws=300) -> dict:
         scores[k] = np.where(valid, scores[k], np.nan)
     grid.mask = valid
 
-    # A · faithful reproduction
+    # A · baseline AHP overlay
     idx_a = overlay(scores, WEIGHTS)
     br_a = natural_breaks(idx_a[valid])
     cls_a = to_classes(np.where(valid, idx_a, np.nan), br_a)
@@ -307,24 +307,21 @@ def run(n_draws=300) -> dict:
 
     factor_stats = {k: {"mean_score": round(float(np.nanmean(scores[k])), 3),
                         "share_score_ge4": round(float(np.nanmean(scores[k][valid] >= 4)), 4)} for k in scores}
-    paper_total = {"Not sensitive": 22.23, "Low": 17.70, "Moderate": 17.61, "High": 20.28, "Extreme": 22.17}
     result = {
         "grid": {"crs": CRS, "res_m": RES, "pixels": int(valid.sum()), "area_ha": round(float(valid.sum() * RES * RES / 1e4), 1)},
         "weights": WEIGHTS, "erosivity_breaks": [round(float(b), 1) for b in ero_breaks],
-        "scenario_A_paper": {"breaks": [round(float(b), 4) for b in br_a], "areas": tab_a},
+        "scenario_A_baseline": {"breaks": [round(float(b), 4) for b in br_a], "areas": tab_a},
         "scenario_B_corrected": {"breaks": [round(float(b), 4) for b in br_b], "areas": tab_b},
         "A_vs_B_pixel_agreement": round(agree, 4),
         "monte_carlo": mc, "factor_stats": factor_stats,
-        "paper_reported_total_pct": paper_total,
     }
     (OUT / "results.json").write_text(json.dumps(result, ensure_ascii=False, indent=2, default=float))
 
     plot_factors(scores, grid, FIG / "01_factor_scores.png")
-    plot_result(cls_a, grid, "Scenario A · reproduction of the published AHP overlay", FIG / "02_sensitivity_paper.png")
+    plot_result(cls_a, grid, "Scenario A · baseline AHP overlay", FIG / "02_sensitivity_baseline.png")
     plot_result(cls_b, grid, "Scenario B · NDVI & erosivity directions corrected", FIG / "03_sensitivity_corrected.png")
     plot_stability(stab, grid, FIG / "04_weight_stability.png")
-    plot_compare({"Paper (ArcGIS, 2024)": paper_total,
-                  "A · Python reproduction": {c: tab_a["total"][c]["pct"] for c in CLASS_NAMES},
+    plot_compare({"A · baseline": {c: tab_a["total"][c]["pct"] for c in CLASS_NAMES},
                   "B · direction-corrected": {c: tab_b["total"][c]["pct"] for c in CLASS_NAMES}}, FIG / "05_class_shares.png")
     with rasterio.open(OUT / "sensitivity_scenarioA.tif", "w", driver="GTiff", height=grid.height, width=grid.width, count=1,
                        dtype="uint8", crs=CRS, transform=grid.transform, nodata=0, compress="deflate") as d:
@@ -335,5 +332,5 @@ def run(n_draws=300) -> dict:
 if __name__ == "__main__":
     res = run()
     print(json.dumps({k: res[k] for k in ["grid", "A_vs_B_pixel_agreement", "monte_carlo", "erosivity_breaks"]}, indent=2, default=float))
-    for s in ["scenario_A_paper", "scenario_B_corrected"]:
+    for s in ["scenario_A_baseline", "scenario_B_corrected"]:
         print(s, {c: v["pct"] for c, v in res[s]["areas"]["total"].items() if not c.startswith("_")})

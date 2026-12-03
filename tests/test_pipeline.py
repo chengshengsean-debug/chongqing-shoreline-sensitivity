@@ -2,7 +2,7 @@ import numpy as np
 from src.pipeline import WEIGHTS, classify, overlay, rainfall_erosivity, to_classes, factor_water_distance
 
 
-def test_weights_match_paper_ratios():
+def test_weights_match_ahp_ratios():
     w = np.array(list(WEIGHTS.values()))
     assert abs(w.sum() - 1) < 1e-3
     assert np.allclose(w * 35, [1, 2, 3, 3, 15, 7, 4], atol=0.01)
